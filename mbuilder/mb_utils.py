@@ -59,6 +59,8 @@ node_time_format_template = {'time': float('-inf'),
                             # CPU Power Consumption
                             'cpu_power_consumption_labels': [],
                             'cpu_power_consumption': [],
+                            # Fan Power Consumption
+                            'fan_power_consumption': [],
                             # DRAM Usage
                             'dram_usage': float('-inf'),
                             # Memory Usage from Slurm
@@ -368,6 +370,18 @@ def reformat_results(partition, results):
                 node_time_records[idx].update({'time': int(item['time']),
                                                'node': item['node'],
                                                'dram_usage': item['value']})
+
+    fan_power_consumption = results.get('idrac.totalfanpower', {})
+    if fan_power_consumption:
+        for item in fan_power_consumption:
+            idx = f"{item['node']}_{item['time']}"
+            if idx in node_time_records:
+                node_time_records[idx]['fan_power_consumption'].append(item['value'])
+            else:
+                node_time_records[idx] = copy.deepcopy(node_time_format_template)
+                node_time_records[idx].update({'time': int(item['time']),
+                                                'node': item['node'],
+                                                'fan_power_consumption': [item['value']]})
     
     dram_power_consumption = results.get('idrac.drampwr', {})
     if dram_power_consumption:
