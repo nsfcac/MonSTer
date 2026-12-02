@@ -108,12 +108,12 @@ if __name__ == "__main__":
         nodelist = "10.101.93.[1-8]"
         metrics = ['GPU_Usage', 'GPU_PowerConsumption', 'GPU_MemoryUsage', 'GPU_Temperature', \
                 'CPU_Usage', 'CPU_PowerConsumption', 'CPU_Temperature', 'Memory_Usage', \
-                'DRAM_PowerConsumption', 'System_PowerConsumption', \
+                'Fan_PowerConsumption', 'DRAM_PowerConsumption', 'System_PowerConsumption', \
                 'Jobs_Info', 'NodeJobs_Correlation', 'Nodes_State']
     elif utils.get_partition(config) == 'zen4':
         nodelist = "10.101.91.[1-20],10.101.92.[1-20],10.101.94.[1-20],10.101.95.[1-10],10.101.96.[1-20],10.101.97.[1-20]"
         metrics = ['CPU_Usage', 'CPU_PowerConsumption', 'CPU_Temperature', 'Memory_Usage', \
-                'DRAM_PowerConsumption', 'System_PowerConsumption', \
+                'Fan_PowerConsumption', 'DRAM_PowerConsumption', 'System_PowerConsumption', \
                 'Jobs_Info', 'NodeJobs_Correlation', 'Nodes_State']
 
     if metrics:
