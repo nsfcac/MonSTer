@@ -503,6 +503,26 @@ def single_process_idrac_push(ip: str, report_id: str, metric_values: list, idra
 async def write_idrac_push(conn: object, nodeid_map: dict, source_map: dict, fqdd_map: dict,
                           metric_dtype_mapping: dict, mp_queue: asyncio.Queue):
     cols = ('timestamp', 'nodeid', 'source', 'fqdd', 'value')
+    # A metric report from one iDRAC is written in a single transaction.
+    # Before this change, a single bad record raised an exception and
+    # rolled back the entire report. This is how all GPUTemp readings were
+    # lost from 2026-03-19 to 2026-12-06: a firmware update renamed
+    # 'iDRAC.Embedded.1#SystemBoardInletTemp' to
+    # 'iDRAC.Embedded.1#InletTemp', the new name was missing from the fqdd
+    # table, and every Sensor report that contained it was dropped.
+    # Now we skip only the bad records and write the rest of the report.
+    int4_min, int4_max = -2**31, 2**31 - 1
+    # Each new unknown key is logged once per process, not once per report.
+    logged_unknown = set()
+
+    def log_unknown_once(kind: str, key: str, ip: str):
+        if (kind, key) not in logged_unknown:
+            logged_unknown.add((kind, key))
+            where = "metrics_definition (and create its idrac table)" if kind == 'metric' \
+                else f"the {kind} table"
+            log.error(f"Skipping records with unknown {kind} '{key}' (first seen from {ip}); "
+                      f"add it to {where} and restart to store them")
+
     while True:
         data = await mp_queue.get()
         ip = data[0]
@@ -512,21 +532,48 @@ async def write_idrac_push(conn: object, nodeid_map: dict, source_map: dict, fqd
         try:
             for table_name, table_metrics in metrics.items():
                 all_records = []
-                dtype = metric_dtype_mapping[table_name]
+                # New firmware can report metrics (e.g. 'systemenergy',
+                # 'VL15Dropped', 'GPUResetRecommendedState') that are not in
+                # metrics_definition and have no table. Skip only that metric.
+                dtype = metric_dtype_mapping.get(table_name)
+                if dtype is None:
+                    log_unknown_once('metric', table_name, ip)
+                    continue
                 target_table = f"idrac.{table_name.lower()}"
-                # print(f"Writing metrics from {ip} to {target_table}")
 
                 for metric in table_metrics:
                     timestamp = metric['timestamp']
-                    source = source_map[metric['source']]
-                    fqdd = fqdd_map[metric['fqdd']]
-                    value = utils.cast_value_type(metric['value'], dtype)
+                    # Sensors renamed or added by firmware are missing from the
+                    # fqdd/source tables, which are only filled at init time.
+                    # Skip only the affected record.
+                    source = source_map.get(metric['source'])
+                    if source is None:
+                        log_unknown_once('source', metric['source'], ip)
+                        continue
+                    fqdd = fqdd_map.get(metric['fqdd'])
+                    if fqdd is None:
+                        log_unknown_once('fqdd', metric['fqdd'], ip)
+                        continue
+                    # A value that cannot be parsed would otherwise drop the
+                    # whole report; skip that single value instead.
+                    try:
+                        value = utils.cast_value_type(metric['value'], dtype)
+                    except (TypeError, ValueError):
+                        continue
+                    # INT tables use int4 columns. An out-of-range value made
+                    # pgcopy fail ("'i' format requires ...") and dropped the
+                    # whole report; skip that value instead.
+                    if dtype == 'INT' and not int4_min <= value <= int4_max:
+                        continue
                     all_records.append((timestamp, nodeid, source, fqdd, value))
 
-                mgr = CopyManager(conn, target_table, cols)
-                mgr.copy(all_records)
+                if all_records:
+                    mgr = CopyManager(conn, target_table, cols)
+                    mgr.copy(all_records)
             conn.commit()
         except Exception as err:
+            # Only database-side failures (e.g. deadlock, lost connection)
+            # should reach this point; they still roll back the whole report.
             curs = conn.cursor()
             curs.execute("ROLLBACK")
             conn.commit()

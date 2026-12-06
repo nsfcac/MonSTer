@@ -362,7 +362,11 @@ def partition_list(arr: list, cores: int):
 
 def cast_value_type(value, dtype):
     if dtype == 'INT':
-        return int(value)
+        # Some iDRAC firmware reports INT metrics as decimal strings
+        # (e.g. '276.999999999824', '9.25e-05'). int() rejects those strings,
+        # and the resulting ValueError used to roll back the whole report.
+        # Parse as float first, then round to the nearest integer.
+        return int(round(float(value)))
     elif dtype == 'REAL':
         return float(value)
     else:

@@ -13,3 +13,4 @@ sqlalchemy
 pandas
 aiohttp-sse-client
 tqdm
+pysnmp>=7.1
