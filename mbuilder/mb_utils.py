@@ -203,17 +203,34 @@ def rename_device(metrics_mapping, results):
     """
     Rename device names in the results dictionary.
     """
-    gpu_rename = ['idrac.gpuusage', 'idrac.powerconsumption', 'idrac.gpumemoryusage']
+    # idrac.primarytemperature is the GPU core temperature from the iDRAC
+    # GPUMetrics report. It uses the same Video.Slot.* FQDDs as GPU usage and
+    # power, so it shares their GPU-n mapping.
+    gpu_rename = ['idrac.gpuusage', 'idrac.powerconsumption', 'idrac.gpumemoryusage',
+                  'idrac.primarytemperature']
     for g in gpu_rename:
         if g in results:
             for item in results[g]:
                 if item['label'] in GPU_DEVICE_USAGE_PWR_MAPPING:
                     item['label'] = GPU_DEVICE_USAGE_PWR_MAPPING[item['label']]
 
+    # GPU temperatures have two possible sources:
+    #  - idrac.temperaturereading, labels iDRAC.Embedded.1#GPUTemp* (Sensor report)
+    #  - idrac.primarytemperature, labels Video.Slot.*-1 (GPUMetrics report)
+    # The GPUTemp* sensor readings are missing from 2026-03-19 to 2026-12-06
+    # (a collector bug dropped the whole Sensor report). primarytemperature is
+    # continuous since 2025-06 and on average 0.4 C below GPUTemp* (r = 0.98).
+    # The config key GPU_Temperature selects the source. When it is not
+    # temperaturereading, drop the GPUTemp* labels here so that each GPU is
+    # reported once, and temperaturereading only supplies CPU temperatures.
+    gpu_temp_from_sensor = metrics_mapping['idrac'].get('GPU_Temperature',
+                                                        'temperaturereading') == 'temperaturereading'
     if 'idrac.temperaturereading' in results:
         updated_tmp = []
         for item in results['idrac.temperaturereading']:
             if item['label'] in GPU_DEVICE_TEMP_MAPPING:
+                if not gpu_temp_from_sensor:
+                    continue
                 item['label'] = GPU_DEVICE_TEMP_MAPPING[item['label']]
                 updated_tmp.append(item)
             elif item['label'] in CPU_DEVICE_TEMP_MAPPING:
@@ -317,7 +334,13 @@ def reformat_results(partition, results):
                                                    'gpu_memory_usage_labels': [label],
                                                    'gpu_memory_usage': [item['value']]})
 
-    temperatures = results.get('idrac.temperaturereading', {})
+    # CPU temperatures (and GPU temperatures, if GPU_Temperature maps to
+    # temperaturereading) come from idrac.temperaturereading; GPU temperatures
+    # mapped to idrac.primarytemperature are merged into the same
+    # temperature / temperature_labels lists, so the output format is unchanged.
+    # query_db returns {} (not []) for an empty result, hence the "or []".
+    temperatures = list(results.get('idrac.temperaturereading') or []) + \
+        list(results.get('idrac.primarytemperature') or [])
     if temperatures:
         for item in temperatures:
             label = item['label']
